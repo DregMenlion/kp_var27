@@ -1,89 +1,59 @@
-﻿/*
+/*
  * Автор: Трофимовский Артём Анатольевич, группа бОТИ-261
- *
  * Курсовой проект "Реализация программы контроля облачной инфраструктуры"
- * Вариант 27. КТ1 - пять тестовых значений.
- * Считаю Q = (X[i] - X[i-1]) / X[i-1] для PWR, LAT, QRY,
- * из 5 значений получается 4 Q, и на каждом отсчете
- * проверяю правило "два из трех".
+ * Вариант 27. КТ1 - пять тестовых значений, k = 1.
  */
 
+#include <math.h>
+#include <stdbool.h>
 #include <stdio.h>
-#include <locale.h>
 
-#define N 5		/* сколько отсчетов */
-#define LIMIT 2.0f	/* порог L */
-#define MIN_ALARM 2	/* сколько компонентов в тревоге нужно для инцидента */
-#define INC_TYPE 1	/* тип инцидента "два из трех" */
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+#define N 5
+#define LIMIT 2.0
 
 typedef struct {
-	int time;	/* номер отсчета */
-	int type;	/* тип инцидента */
-	int count;	/* сколько компонентов в тревоге */
+	int time;
+	int type;
+	int count;
 } Incident;
 
-float calc_q(float x_now, float x_old);
-int is_alarm(float q);
+int read_data(double pwr[], double lat[], double qry[], int n);
+double calc_q(double x_now, double x_old);
+bool is_alarm(double q);
+bool report_component(const char *name, double x_now, double x_old);
 
-int main()
+int main(void)
 {
-	/* данные из карточки, разложил по времени t = 1..5, ZZZ выкинул */
-	float pwr[N] = { 45.5f, 46.0f, 46.5f, 47.0f, 52.9f };
-	float lat[N] = { 55.6f, 53.6f, 57.0f, 55.0f, 53.0f };
-	float qry[N] = { 33.9f, 33.1f, 32.4f, 31.6f, 30.9f };
-	float q_pwr, q_lat, q_qry;	/* Q для каждого компонента */
-	int alarms;			/* сколько компонентов в тревоге на отсчете */
-	int incidents = 0;		/* сколько всего инцидентов */
-	Incident inc;			/* найденный инцидент */
+	double pwr[N], lat[N], qry[N];
+	int incidents = 0;
+	int problems;
 	int i;
 
-	setlocale(LC_ALL, "RUS");
+	if (read_data(pwr, lat, qry, N) != 0)
+		return 1;
+
+#ifdef _WIN32
+	UINT output_cp = GetConsoleOutputCP();
+	SetConsoleOutputCP(CP_UTF8);
+#endif
 
 	printf("Здравствуйте! Это программа контроля облачной инфраструктуры (вариант 27).\n");
-	printf("Она считает, насколько изменились показатели PWR, LAT, QRY\n");
-	printf("по сравнению с прошлым отсчетом, и ищет инциденты: когда в тревоге 2 или 3 компонента.\n");
-	printf("L = %.1f\n\n", LIMIT);
-
+	printf("Она сравнивает соседние отсчеты PWR, LAT и QRY и ищет инциденты.\n");
+	printf("k = 1, L = %.1f\n\n", LIMIT);
 	printf("Отсчет 1: прошлого значения нет, Q не считается\n\n");
 
-	/* начинаю с i = 1, потому что у первого значения нет прошлого */
 	for (i = 1; i < N; i++) {
-		q_pwr = calc_q(pwr[i], pwr[i - 1]);
-		q_lat = calc_q(lat[i], lat[i - 1]);
-		q_qry = calc_q(qry[i], qry[i - 1]);
-
-		alarms = 0;
 		printf("--- Отсчет %d (пара с отсчетом %d) ---\n", i + 1, i);
+		problems = report_component("PWR", pwr[i], pwr[i - 1]);
+		problems += report_component("LAT", lat[i], lat[i - 1]);
+		problems += report_component("QRY", qry[i], qry[i - 1]);
 
-		printf("  PWR: (%.1f - %.1f) / %.1f = %.4f - ", pwr[i], pwr[i - 1], pwr[i - 1], q_pwr);
-		if (is_alarm(q_pwr) == 1) {
-			printf("ТРЕВОГА\n");
-			alarms++;
-		} else {
-			printf("НОРМА\n");
-		}
-
-		printf("  LAT: (%.1f - %.1f) / %.1f = %.4f - ", lat[i], lat[i - 1], lat[i - 1], q_lat);
-		if (is_alarm(q_lat) == 1) {
-			printf("ТРЕВОГА\n");
-			alarms++;
-		} else {
-			printf("НОРМА\n");
-		}
-
-		printf("  QRY: (%.1f - %.1f) / %.1f = %.4f - ", qry[i], qry[i - 1], qry[i - 1], q_qry);
-		if (is_alarm(q_qry) == 1) {
-			printf("ТРЕВОГА\n");
-			alarms++;
-		} else {
-			printf("НОРМА\n");
-		}
-
-		/* правило "два из трех" */
-		if (alarms >= MIN_ALARM) {
-			inc.time = i + 1;
-			inc.type = INC_TYPE;
-			inc.count = alarms;
+		if (problems >= 2) {
+			Incident inc = { i + 1, 1, problems };
 			printf("  -> ИНЦИДЕНТ! time = %d, type = %d, count = %d\n\n", inc.time, inc.type, inc.count);
 			incidents++;
 		} else {
@@ -92,29 +62,55 @@ int main()
 	}
 
 	printf("Всего инцидентов: %d\n", incidents);
-	printf("\nНажмите Enter, чтобы выйти");
-	getchar();
+#ifdef _WIN32
+	if (output_cp != 0)
+		SetConsoleOutputCP(output_cp);
+#endif
 	return 0;
 }
 
-/*
- * считает Q = (x_now - x_old) / x_old
- * x_now - текущее значение X[i], x_old - прошлое значение X[i-1]
- * возвращает Q
- */
-float calc_q(float x_now, float x_old)
+int read_data(double pwr[], double lat[], double qry[], int n)
 {
+	const double pwr_data[N] = { 45.5, 46.0, 46.5, 47.0, 52.9 };
+	const double lat_data[N] = { 55.6, 53.6, 57.0, 55.0, 53.0 };
+	const double qry_data[N] = { 33.9, 33.1, 32.4, 31.6, 30.9 };
+
+	if (n != N)
+		return -1;
+
+	for (int i = 0; i < n; i++) {
+		pwr[i] = pwr_data[i];
+		lat[i] = lat_data[i];
+		qry[i] = qry_data[i];
+	}
+	return 0;
+}
+
+double calc_q(double x_now, double x_old)
+{
+	if (x_old == 0.0)
+		return NAN;
+
 	return (x_now - x_old) / x_old;
 }
 
-/*
- * проверяет в тревоге компонент или нет
- * q - посчитанное Q компонента
- * возвращает 1 если тревога (|q| > L), 0 если норма
- */
-int is_alarm(float q)
+bool is_alarm(double q)
 {
-	if (q > LIMIT || q < -LIMIT)
-		return 1;
-	return 0;
+	return fabs(q) > LIMIT;
+}
+
+bool report_component(const char *name, double x_now, double x_old)
+{
+	double q = calc_q(x_now, x_old);
+	bool alarm;
+
+	if (!isfinite(q)) {
+		printf("  %s: ОШИБКА расчета Q\n", name);
+		return true;
+	}
+
+	alarm = is_alarm(q);
+	printf("  %s: (%.1f - %.1f) / %.1f = %.4f - %s\n",
+		name, x_now, x_old, x_old, q, alarm ? "ТРЕВОГА" : "НОРМА");
+	return alarm;
 }

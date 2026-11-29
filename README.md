@@ -14,14 +14,16 @@
 - Разделитель: запятая.
 - Тип последовательности: есть записи с неизвестными кодами, их надо распознать и пропустить.
 - Показатель Q: относительное изменение.
-- Параметры: k = 3, L = 2.0, D = 25 (D в этой формуле не нужен).
+- На КТ1 `k = 1`, поэтому сравниваю соседние отсчёты. Для КТ2 беру `k = 3` из варианта. Порог `L = 2.0`. Параметр `D = 25` в формуле не используется.
 - Правило состояния: если |Q| > L то ТРЕВОГА, иначе НОРМА.
 - Правило инцидента: два из трех, инцидент если не меньше двух компонентов одновременно не в НОРМЕ.
 - Структура Incident: time (номер отсчета), type (тип инцидента), count (число проблемных компонентов).
 
-Формула показателя:
+Формула для КТ1
 
-$$Q_i = \frac{X_i - X_{i-k}}{X_{i-k}}$$
+$$Q_i = \frac{X_i - X_{i-1}}{X_{i-1}}, \qquad i = 2,\ldots,5$$
+
+Для расчёта нужно, чтобы $X_{i-1} \ne 0$. Если предыдущее значение равно нулю, программа выводит «ОШИБКА расчета Q».
 
 Булево выражение инцидента (a, b, c - PWR, LAT, QRY не в норме):
 
@@ -43,7 +45,7 @@ $$Inc = (a \land b) \lor (a \land c) \lor (b \land c)$$
 QRY,3,32.4,ZZZ,5,81.0,PWR,5,52.9,QRY,5,30.9,PWR,4,47.0,LAT,2,53.6,LAT,3,57.0,LAT,1,55.6,PWR,2,46.0,QRY,1,33.9,LAT,4,55.0,PWR,3,46.5,QRY,4,31.6,QRY,2,33.1,PWR,1,45.5,LAT,5,53.0,ZZZ,2,78.0
 ```
 
-Например `QRY,3,32.4` значит, что на отсчете 3 у QRY значение 32.4. ZZZ не мой компонент, такие записи выкидываю.
+Например, `QRY,3,32.4` значит, что на отсчёте 3 у QRY значение 32.4. Для теста я разложил данные по времени и убрал записи `ZZZ`. Функция `read_data` заполняет массивы этими значениями.
 
 ## КТ1
 
@@ -53,7 +55,20 @@ QRY,3,32.4,ZZZ,5,81.0,PWR,5,52.9,QRY,5,30.9,PWR,4,47.0,LAT,2,53.6,LAT,3,57.0,LAT
 - LAT: 1) 55.6, 2) 53.6, 3) 57.0, 4) 55.0, 5) 53.0
 - QRY: 1) 33.9, 2) 33.1, 3) 32.4, 4) 31.6, 5) 30.9
 
-На этом этапе беру пары соседних значений X[i] и X[i-1], поэтому из 5 значений получается 4 показателя. k = 3 из варианта будет в КТ2.
+Из пяти измерений каждого компонента получается четыре значения Q. У первого отсчёта нет предыдущего, поэтому расчёт начинается со второго.
+
+### Блок-схема
+
+![Преобразование данных в КТ1](flow_kt1.png)
+
+[Открыть схему в Draw.io](https://app.diagrams.net/?splash=0&stealth=1#R1Vhtb9owEP41kbYvVewkkHwMAaZKXbsWpLUfDTFJRF6oMQX26%2BfX4Ch0tMBaisA6n%2B%2Fsu%2Bc5bCeWExWbWZZjC9pptaSW07cgRIvFVZyhhKBieVViylSWM7CcSCmZcRZL0zkFfBTaJSqwVFl92wpC3oYQ1K7F5gdBi%2FRnFeOcmccbadyxbekfb6XC9ZUiIXoNsFOMsj9qFaDMFihRGqWYoOk8IdWqVN4WdGbiU4dCqorqoCKc50Y6co7hK6NAL0lwSd%2FisJEOLyhfaXBgJ2euvQkTEi48WgNo%2BezLJreFzHDrMFkPBIH2YevUbvU8pNZw2H3e9rqijUTrWX3A51Qya%2Fui9YV%2ByBb69fvBghETbsKxFO4fnmTgS7rNVeACUczzstli6zSjeLRAUz66ZsQyXUqLnPUAE2dVSRVVoCOiFTBgQvHmVSgbtYKrAlOyZSbawfOky7bJ%2FzqLaSpV0FG6FGdJqmb1lA4tZT%2BpZ97xxgRF3X4aZ4dpnH1jfAEOcQgliEZfMdyrqf7%2BDkqHgi7boNHmlcK7QHQHhiwZdls8e8KlNobahbVd3gZA66UNa1Uac%2B7Jc7bB5dWE26wJf09NePtqAp5eE8%2BHa%2BK%2Bhq5RHPJf7lsBPFwlNo%2Fn31b7S%2BnCmQKagkNUue7pVE1ZPqTKDxMW3d2OH%2B5u3vjn7Eb37Cc46qCCY6gs7RvLGbYpSKtislp%2BDvxdvwE%2FBH4LfuC7bfi13ynwlxUp0BvQH43D8eAdG6PY3wKxWYVicwvEiRfYF1f9%2BlxS6DvQa6Pf%2BU%2F7FMoRKc4OfggN2MWhE8AdHYFzqUR4n8hEVk6zmAd6kIzr2%2Bi6P7gdv4MPr3W6D%2FWRL492vi9BrQqNc15eE4eGpt%2B8LNb3Alu761smtB2tgg1PpewbQdl6MRnLpZ1PoFkYLmgXhgP3FcYZzieswsWxfpR5LX6GWbUiU9x4uqCIJJg2bqoGsnzSkepWhKZVUpUoH%2By0PVzGISHVmhlM8mo6V4i2sSI4RzR7acZ4UuLwuMRn7cSfv1biznGJP7cTb1xuvkr6bnsPrE909cR6ZGk04DBxMm8hp8KENxl9VHsVl5%2B4fOUJYwbFY7P7pCzNbcv9QLC9%2FWC7ek8%2FK8zGdeNcKIMvgXLnOCDNsjRxbF4WzlawEi8FJmhCCVtYfhR23eOwM2rtk6HrfhB0rLt7eSnGjJeqWqlf0u6MxAteZ%2FAX) · [Файл схемы](flow_kt1.drawio)
+
+### Функции
+
+- `read_data` заполняет массивы PWR, LAT и QRY. Возвращает `0`, если данные записаны, и `-1`, если запрошено не пять значений.
+- `calc_q` принимает два соседних значения и возвращает Q. При нулевом знаменателе возвращает `NAN`.
+- `is_alarm` возвращает `true`, если `|Q| > L`, и `false` при норме.
+- `report_component` печатает результат и возвращает `true` при тревоге или ошибке расчёта. На одном отсчёте нужно хотя бы два таких состояния для инцидента.
 
 ### Ручной расчет
 
@@ -83,7 +98,7 @@ QRY,3,32.4,ZZZ,5,81.0,PWR,5,52.9,QRY,5,30.9,PWR,4,47.0,LAT,2,53.6,LAT,3,57.0,LAT
 
 ### Ожидаемый результат
 
-Все |Q| меньше 2.0, тоесть все значения в НОРМЕ. На всех 4 отсчетах a = b = c = 0, Inc = 0. Инцидентов 0.
+Все `|Q|` меньше `2.0`. На каждом из четырёх отсчётов все компоненты в норме, поэтому инцидентов 0.
 
 ### Вывод программы
 
@@ -98,7 +113,7 @@ QRY,3,32.4,ZZZ,5,81.0,PWR,5,52.9,QRY,5,30.9,PWR,4,47.0,LAT,2,53.6,LAT,3,57.0,LAT
 | 4 | PWR, LAT, QRY | 0.0108, -0.0351, -0.0247 | 0.0108, -0.0351, -0.0247 | совпадает (инцидента нет) |
 | 5 | PWR, LAT, QRY | 0.1255, -0.0364, -0.0222 | 0.1255, -0.0364, -0.0222 | совпадает (инцидента нет) |
 
-Все Q которые я расчитал руками совпали с программой, инцидентов 0 и там и там.
+Все 12 ручных расчётов совпали с выводом программы.
 
 ## Информация о разработчике
 
