@@ -1,232 +1,209 @@
 /*
- * Автор: Трофимовский Артём Анатольевич, группа бОТИ-261
- * Курсовой проект "Реализация программы контроля облачной инфраструктуры"
- * Вариант 27. КТ2 - структура программы.
+ * Автор: Трофимовский Артём Анатольевич, бОТИ-261
+ * Контроль облачной инфраструктуры. Вариант 27, КТ3.
  */
 
 #include <ctype.h>
 #include <errno.h>
 #include <float.h>
 #include <math.h>
-#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "functions.h"
 
-#define N 5
-#define COMPONENTS 3
+#define INPUT_SIZE 256
 
-enum {
-	NORMA,
-	TREVOGA,
-	OSHIBKA
-};
-
-typedef struct {
-	int time;
-	int type;
-	int count;
-} Incident;
-
-typedef struct {
-	double q[COMPONENTS];
-	int state[COMPONENTS];
-	Incident incident;
-} Result;
-
-static int read_data(double pwr[], double lat[], double qry[], int n);
-static double calc_q(double x_now, double x_old);
-static int check_component(double q, double limit);
-static bool is_incident(bool a, bool b, bool c);
-static int process_series(double measurements[][N], int k, double limit, Result results[]);
-static void print_results(double measurements[][N], int k, double limit, const Result results[]);
+static bool read_line(char line[]);
 static double read_number(double min, double max, bool is_integer);
+static void print_results(const Telemetry *data, const Result results[], int k, const char *names[]);
+static void print_statistics(const Result results[], int n, const char *names[]);
+static void print_value(const char *label, double value);
 
 int main(void)
 {
-	double measurements[COMPONENTS][N];
-	Result results[N];
-	int k = 3;
-	double limit = 2.0;
-	int choice;
-	int incidents;
+	const char *names[COMPONENTS] = { "PWR", "LAT", "QRY" };
+	Telemetry data = { 0 }, loaded;
+	Result results[MAX_T];
+	char filename[INPUT_SIZE];
+	int k = DEFAULT_K;
+	double limit = DEFAULT_LIMIT;
+	int choice, status, error_at, incidents;
 
-	if (read_data(measurements[0], measurements[1], measurements[2], N) != 0)
-		return 1;
-
-	printf("Контроль облачной инфраструктуры. Вариант 27, КТ2.\n");
+	printf("Контроль облачной инфраструктуры. Вариант 27, КТ3.\n");
 
 	for (;;) {
-		printf("\n----- МЕНЮ -----\n");
-		printf("1 - задать k (сейчас %d)\n", k);
-		printf("2 - задать L (сейчас %g)\n", limit);
-		printf("3 - посчитать и проверить\n");
-		printf("0 - выход\n");
-		printf("Ваш выбор: ");
-		choice = (int)read_number(0, 3, true);
+		printf("\n1 - загрузить файл (сейчас отсчётов: %d)\n", data.n);
+		printf("2 - задать k (сейчас %d)\n", k);
+		printf("3 - задать L (сейчас %g)\n", limit);
+		printf("4 - посчитать Q, инциденты и статистику\n");
+		printf("0 - выход\nВаш выбор: ");
+		choice = (int)read_number(0, 4, true);
 		if (choice <= 0)
 			break;
 
-		if (choice == 1) {
-			printf("Введите целое k от 1 до %d: ", N - 1);
-			k = (int)read_number(1, N - 1, true);
+		switch (choice) {
+		case 1:
+			printf("Имя файла (Enter - data.txt): ");
+			if (!read_line(filename))
+				return 0;
+
+			status = read_data(filename[0] == '\0' ? "data.txt" : filename, &loaded, &error_at);
+			if (status == READ_OPEN_ERROR) {
+				printf("Не получилось открыть файл.\n");
+			} else if (status == READ_IO_ERROR) {
+				printf("Ошибка чтения файла.\n");
+			} else if (status == READ_BAD_RECORD) {
+				printf("Ошибка в записи %d. Файл не загружен.\n", error_at);
+			} else {
+				printf("Пропущено: неизвестный код %d, номер вне диапазона %d.\n",
+					loaded.unknown, loaded.out_of_range);
+				if (loaded.n > 0) {
+					data = loaded;
+					printf("Загружено записей: %d. Последний отсчёт: %d.\n", data.records, data.n);
+				} else if (loaded.unknown == 0 && loaded.out_of_range == 0) {
+					printf("Файл пуст.\n");
+				} else {
+					printf("Нет подходящих записей PWR, LAT или QRY.\n");
+				}
+			}
+			break;
+
+		case 2:
+			printf("Введите целое k от 1 до %d: ", MAX_T - 1);
+			k = (int)read_number(1, MAX_T - 1, true);
 			if (k < 0)
-				break;
-		} else if (choice == 2) {
+				return 0;
+			break;
+
+		case 3:
 			printf("Введите L >= 0 (дробная часть через точку): ");
 			limit = read_number(0, DBL_MAX, false);
 			if (limit < 0)
-				break;
-		} else {
-			incidents = process_series(measurements, k, limit, results);
-			print_results(measurements, k, limit, results);
-			printf("Всего инцидентов: %d\n", incidents);
-		}
-	}
+				return 0;
+			break;
 
-	return 0;
-}
-
-static int read_data(double pwr[], double lat[], double qry[], int n)
-{
-	const double pwr_data[N] = { 45.5, 46.0, 46.5, 47.0, 52.9 };
-	const double lat_data[N] = { 55.6, 53.6, 57.0, 55.0, 53.0 };
-	const double qry_data[N] = { 33.9, 33.1, 32.4, 31.6, 30.9 };
-	int i;
-
-	if (n != N)
-		return -1;
-
-	for (i = 0; i < n; i++) {
-		pwr[i] = pwr_data[i];
-		lat[i] = lat_data[i];
-		qry[i] = qry_data[i];
-	}
-	return 0;
-}
-
-static double calc_q(double x_now, double x_old)
-{
-	if (x_old == 0.0 || !isfinite(x_now) || !isfinite(x_old))
-		return NAN;
-
-	return (x_now - x_old) / x_old;
-}
-
-static int check_component(double q, double limit)
-{
-	if (!isfinite(q))
-		return OSHIBKA;
-	if (fabs(q) > limit)
-		return TREVOGA;
-	return NORMA;
-}
-
-static bool is_incident(bool a, bool b, bool c)
-{
-	return (a && b) || (a && c) || (b && c);
-}
-
-static int process_series(double measurements[][N], int k, double limit, Result results[])
-{
-	int incidents = 0;
-	int i, component;
-	bool pwr, lat, qry;
-	Result *result;
-
-	for (i = k; i < N; i++) {
-		result = &results[i];
-		for (component = 0; component < COMPONENTS; component++) {
-			result->q[component] = calc_q(measurements[component][i], measurements[component][i - k]);
-			result->state[component] = check_component(result->q[component], limit);
-		}
-
-		pwr = result->state[0] != NORMA;
-		lat = result->state[1] != NORMA;
-		qry = result->state[2] != NORMA;
-		result->incident.count = 0;
-		if (is_incident(pwr, lat, qry)) {
-			result->incident.time = i + 1;
-			result->incident.type = 1;
-			result->incident.count = pwr + lat + qry;
-			incidents++;
-		}
-	}
-
-	return incidents;
-}
-
-static void print_results(double measurements[][N], int k, double limit, const Result results[])
-{
-	const char *names[COMPONENTS] = { "PWR", "LAT", "QRY" };
-	const Result *result;
-	double x_now, x_old;
-	int i, j, component, state;
-
-	printf("\nk = %d, L = %g\n", k, limit);
-	printf("Первые %d отсч. пропущены: для них нет X[i-k].\n\n", k);
-
-	for (i = k; i < N; i++) {
-		result = &results[i];
-		j = i - k;
-		printf("--- Отсчет %d (пара с отсчетом %d) ---\n", i + 1, j + 1);
-
-		for (component = 0; component < COMPONENTS; component++) {
-			x_now = measurements[component][i];
-			x_old = measurements[component][j];
-			state = result->state[component];
-			if (state == OSHIBKA) {
-				if (x_old == 0.0)
-					printf("  %s: ОШИБКА (деление на ноль)\n", names[component]);
-				else
-					printf("  %s: ОШИБКА (неконечное значение)\n", names[component]);
+		case 4:
+			if (data.n == 0) {
+				printf("Сначала загрузите файл.\n");
+			} else if (k >= data.n) {
+				printf("При k = %d и %d отсчётах нет пар для расчёта.\n", k, data.n);
 			} else {
-				printf("  %s: (%g - %g) / %g = %.4f - %s\n", names[component],
-					x_now, x_old, x_old, result->q[component],
-					state == TREVOGA ? "ТРЕВОГА" : "НОРМА");
+				incidents = process_series(&data, k, limit, results);
+				printf("\nk = %d, L = %g. Первые %d отсчётов без пары.\n", k, limit, k);
+				print_results(&data, results, k, names);
+				printf("Всего инцидентов: %d\n", incidents);
+				print_statistics(results, data.n, names);
 			}
+			break;
+		}
+	}
+
+	return 0;
+}
+
+static bool read_line(char line[])
+{
+	int ch;
+
+	for (;;) {
+		fflush(stdout);
+		if (fgets(line, INPUT_SIZE, stdin) == NULL)
+			return false;
+
+		if (strchr(line, '\n') != NULL || feof(stdin)) {
+			line[strcspn(line, "\r\n")] = '\0';
+			return true;
 		}
 
-		if (result->incident.count > 0) {
-			printf("  -> ИНЦИДЕНТ: time = %d, type = %d, count = %d\n",
-				result->incident.time, result->incident.type, result->incident.count);
-		} else {
-			printf("  -> инцидента нет\n");
-		}
-		printf("\n");
+		do {
+			ch = getchar();
+		} while (ch != '\n' && ch != EOF);
+		printf("Слишком длинная строка. Введите заново: ");
 	}
 }
 
 static double read_number(double min, double max, bool is_integer)
 {
-	char line[128];
+	char line[INPUT_SIZE];
 	char *end;
 	double number;
-	int ch;
 
-	for (;;) {
-		fflush(stdout);
-		if (fgets(line, sizeof line, stdin) == NULL)
-			return -1;
+	while (read_line(line)) {
+		errno = 0;
+		if (is_integer)
+			number = (double)strtol(line, &end, 10);
+		else
+			number = strtod(line, &end);
 
-		if (strchr(line, '\n') == NULL && !feof(stdin)) {
-			do {
-				ch = getchar();
-			} while (ch != '\n' && ch != EOF);
-		} else {
-			errno = 0;
-			if (is_integer)
-				number = (double)strtol(line, &end, 10);
-			else
-				number = strtod(line, &end);
+		if (end != line) {
+			while (isspace((unsigned char)*end))
+				end++;
+			if (*end == '\0' && errno == 0 && number >= min && number <= max)
+				return number;
+		}
+		printf("Некорректный ввод. Попробуйте ещё раз: ");
+	}
+	return -1;
+}
 
-			if (end != line) {
-				while (isspace((unsigned char)*end))
-					end++;
-				if (*end == '\0' && errno == 0 && number >= min && number <= max)
-					return number;
+static void print_results(const Telemetry *data, const Result results[], int k, const char *names[])
+{
+	int i, component, state;
+	const Incident *inc;
+
+	for (i = k; i < data->n; i++) {
+		printf("\nОтсчёт %d (пара с %d)\n", i + 1, i + 1 - k);
+		for (component = 0; component < COMPONENTS; component++) {
+			state = results[i].state[component];
+			if (state == NO_PAIR) {
+				printf("  %s: нет пары\n", names[component]);
+			} else if (state == OSHIBKA) {
+				if (data->x[component][i - k] == 0.0)
+					printf("  %s: ОШИБКА (деление на ноль)\n", names[component]);
+				else
+					printf("  %s: ОШИБКА (неконечное Q)\n", names[component]);
+			} else {
+				printf("  %s: Q = %.4f, %s\n", names[component],
+					results[i].q[component], state == TREVOGA ? "ТРЕВОГА" : "НОРМА");
 			}
 		}
-		printf("Некорректный ввод. Попробуйте еще раз: ");
+
+		inc = &results[i].incident;
+		if (inc->count > 0)
+			printf("  ИНЦИДЕНТ: time = %d, type = %d, count = %d\n", inc->time, inc->type, inc->count);
 	}
+}
+
+static void print_statistics(const Result results[], int n, const char *names[])
+{
+	Stats stats;
+	int component;
+
+	printf("\nСтатистика по Q. Части интервала: 1..%d и %d..%d.\n", n / 2, n / 2 + 1, n);
+	for (component = 0; component < COMPONENTS; component++) {
+		stats = calculate_stats(results, n, component);
+		printf("%s, значений Q: %d\n", names[component], stats.count);
+		if (stats.count == 0)
+			continue;
+
+		print_value("среднее", stats.mean);
+		print_value("min", stats.min);
+		print_value("max", stats.max);
+		print_value("размах", stats.range);
+		print_value("CV, %", stats.cv);
+		printf("\n");
+		print_value("среднее в первой части", stats.first_mean);
+		print_value("во второй части", stats.second_mean);
+		print_value("разница (вторая - первая)", stats.difference);
+		printf("\n");
+	}
+}
+
+static void print_value(const char *label, double value)
+{
+	if (isfinite(value))
+		printf("  %s = %.6g", label, value);
+	else
+		printf("  %s = н/д", label);
 }
