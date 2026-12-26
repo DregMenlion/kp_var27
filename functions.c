@@ -54,10 +54,10 @@ Stats calculate_stats(const Result results[], int n, int component)
 {
 	double values[MAX_T];
 	int i, count = 0, first_count = 0;
-	Stats stats;
+	Stats stats = { 0 };
 
 	for (i = 0; i < n; i++) {
-		if (isfinite(results[i].q[component])) {
+		if (results[i].state[component] == NORMA || results[i].state[component] == TREVOGA) {
 			values[count] = results[i].q[component];
 			count++;
 			if (i < n / 2)
@@ -66,6 +66,9 @@ Stats calculate_stats(const Result results[], int n, int component)
 	}
 
 	stats.count = count;
+	if (count == 0)
+		return stats;
+
 	stats.mean = calc_mean(values, 0, count);
 	stats.min = calc_min(values, count);
 	stats.max = calc_max(values, count);
@@ -77,7 +80,7 @@ Stats calculate_stats(const Result results[], int n, int component)
 
 static double calc_q(double x_now, double x_old)
 {
-	if (x_old == 0.0 || !isfinite(x_now) || !isfinite(x_old))
+	if (x_old == 0.0)
 		return NAN;
 	return (x_now - x_old) / x_old;
 }
@@ -113,8 +116,6 @@ static double calc_min(const double values[], int n)
 	double min;
 	int i;
 
-	if (n == 0)
-		return NAN;
 	min = values[0];
 	for (i = 1; i < n; i++)
 		if (values[i] < min)
@@ -127,8 +128,6 @@ static double calc_max(const double values[], int n)
 	double max;
 	int i;
 
-	if (n == 0)
-		return NAN;
 	max = values[0];
 	for (i = 1; i < n; i++)
 		if (values[i] > max)

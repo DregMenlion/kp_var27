@@ -3,20 +3,19 @@
  * Контроль облачной инфраструктуры. Вариант 27, КТ3.
  */
 
+#define _CRT_SECURE_NO_WARNINGS
 #include <ctype.h>
-#include <errno.h>
-#include <float.h>
 #include <math.h>
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include <windows.h>
 #include "functions.h"
 
 #define INPUT_SIZE 256
 
 static bool load_file(Telemetry *data);
-static bool read_line(char line[]);
-static double read_number(double min, double max, bool is_integer);
+static bool finish_line(void);
+static int read_int(int min, int max);
+static double read_double(void);
 static void print_results(const Telemetry *data, const Result results[], int k, const char *names[]);
 static void print_statistics(const Stats stats[], int n, const char *names[]);
 static void print_value(const char *label, double value);
@@ -30,6 +29,7 @@ int main(void)
 	int k = DEFAULT_K;
 	double limit = DEFAULT_LIMIT;
 	int choice, component, incidents;
+	SetConsoleOutputCP(CP_UTF8);
 
 	printf("Контроль облачной инфраструктуры. Вариант 27, КТ3.\n");
 
@@ -39,7 +39,7 @@ int main(void)
 		printf("3 - задать L (сейчас %g)\n", limit);
 		printf("4 - посчитать Q, инциденты и статистику\n");
 		printf("0 - выход\nВаш выбор: ");
-		choice = (int)read_number(0, 4, true);
+		choice = read_int(0, 4);
 		if (choice <= 0)
 			break;
 
@@ -51,14 +51,14 @@ int main(void)
 
 		case 2:
 			printf("Введите целое k от 1 до %d: ", MAX_T - 1);
-			k = (int)read_number(1, MAX_T - 1, true);
+			k = read_int(1, MAX_T - 1);
 			if (k < 0)
 				return 0;
 			break;
 
 		case 3:
 			printf("Введите L >= 0 (дробная часть через точку): ");
-			limit = read_number(0, DBL_MAX, false);
+			limit = read_double();
 			if (limit < 0)
 				return 0;
 			break;
@@ -91,14 +91,19 @@ int main(void)
 /* Новый файл сначала читаю отдельно. При ошибке остаются прежние данные. */
 static bool load_file(Telemetry *data)
 {
-	char filename[INPUT_SIZE];
+	char filename[INPUT_SIZE] = "";
 	const char *name = filename;
 	Telemetry loaded;
-	int status, error_at;
+	int status, error_at, fields;
 
 	printf("Имя файла (Enter - data.txt): ");
-	if (!read_line(filename))
+	fields = fscanf(stdin, "%255[^\r\n]", filename);
+	if (fields == EOF)
 		return false;
+	if (!finish_line()) {
+		printf("Слишком длинное имя файла.\n");
+		return true;
+	}
 	if (filename[0] == '\0')
 		name = "data.txt";
 
@@ -129,49 +134,52 @@ static bool load_file(Telemetry *data)
 	return true;
 }
 
-static bool read_line(char line[])
+/* Убираю остаток строки, чтобы он не попал в следующий пункт меню. */
+static bool finish_line(void)
 {
-	int ch;
+	char ch;
+	bool only_spaces = true;
+
+	while (fscanf(stdin, "%c", &ch) == 1 && ch != '\n') {
+		if (!isspace((unsigned char)ch))
+			only_spaces = false;
+	}
+	return only_spaces;
+}
+
+static int read_int(int min, int max)
+{
+	int value, fields;
+	bool end;
 
 	for (;;) {
 		fflush(stdout);
-		if (fgets(line, INPUT_SIZE, stdin) == NULL)
-			return false;
-
-		if (strchr(line, '\n') != NULL || feof(stdin)) {
-			line[strcspn(line, "\r\n")] = '\0';
-			return true;
-		}
-
-		do {
-			ch = getchar();
-		} while (ch != '\n' && ch != EOF);
-		printf("Слишком длинная строка. Введите заново: ");
+		fields = fscanf(stdin, "%9d", &value);
+		if (fields == EOF)
+			return -1;
+		end = finish_line();
+		if (fields == 1 && end && value >= min && value <= max)
+			return value;
+		printf("Некорректный ввод. Попробуйте ещё раз: ");
 	}
 }
 
-static double read_number(double min, double max, bool is_integer)
+static double read_double(void)
 {
-	char line[INPUT_SIZE];
-	char *end;
-	double number;
+	double value;
+	int fields;
+	bool end;
 
-	while (read_line(line)) {
-		errno = 0;
-		if (is_integer)
-			number = (double)strtol(line, &end, 10);
-		else
-			number = strtod(line, &end);
-
-		if (end != line) {
-			while (isspace((unsigned char)*end))
-				end++;
-			if (*end == '\0' && errno == 0 && number >= min && number <= max)
-				return number;
-		}
+	for (;;) {
+		fflush(stdout);
+		fields = fscanf(stdin, "%lf", &value);
+		if (fields == EOF)
+			return -1;
+		end = finish_line();
+		if (fields == 1 && end && isfinite(value) && value >= 0)
+			return value;
 		printf("Некорректный ввод. Попробуйте ещё раз: ");
 	}
-	return -1;
 }
 
 static void print_results(const Telemetry *data, const Result results[], int k, const char *names[])
