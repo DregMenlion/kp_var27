@@ -9,24 +9,26 @@
 #include "functions.h"
 
 static int component_index(char code[]);
-static bool parse_fields(const char time_text[], const char value_text[], long *time, double *value);
+static bool end_of_field(const char text[]);
 
-/* Читает записи по три поля. При ошибке формата сообщает номер записи. */
+/* Из каждой записи беру код, номер отсчёта и значение. Номер плохой записи передаю в меню. */
 int read_data(const char *filename, Telemetry *data, int *error_at)
 {
 	FILE *file;
 	char code[32], time_text[32], value_text[64];
 	int fields, separator, number = 0, component, status = READ_OK;
+	char *end;
 	long time;
 	double value;
+	Telemetry empty = { 0 };
 
-	*data = (Telemetry){ 0 };
+	*data = empty;
 	*error_at = 0;
 	file = fopen(filename, "r");
 	if (file == NULL)
 		return READ_OPEN_ERROR;
 
-	/* Пропускаем метку UTF-8, если редактор добавил её в начало файла. */
+	/* Блокнот иногда добавляет в начало файла метку UTF-8. Пропускаю её. */
 	separator = fgetc(file);
 	if (separator == 0xef) {
 		if (fgetc(file) != 0xbb || fgetc(file) != 0xbf) {
@@ -41,7 +43,21 @@ int read_data(const char *filename, Telemetry *data, int *error_at)
 	while ((fields = fscanf(file, " %31[^,\r\n],%31[^,\r\n],%63[^,\r\n]",
 		code, time_text, value_text)) != EOF) {
 		number++;
-		if (fields != 3 || !parse_fields(time_text, value_text, &time, &value)) {
+		if (fields != 3) {
+			status = READ_BAD_RECORD;
+			break;
+		}
+
+		/* Проверяю поле целиком, иначе из "12x" получилось бы число 12. */
+		time = strtol(time_text, &end, 10);
+		if (end == time_text || !end_of_field(end)) {
+			status = READ_BAD_RECORD;
+			break;
+		}
+
+		errno = 0;
+		value = strtod(value_text, &end);
+		if (end == value_text || !end_of_field(end) || errno == ERANGE || !isfinite(value)) {
 			status = READ_BAD_RECORD;
 			break;
 		}
@@ -91,25 +107,10 @@ static int component_index(char code[])
 	return -1;
 }
 
-static bool parse_fields(const char time_text[], const char value_text[], long *time, double *value)
+static bool end_of_field(const char text[])
 {
-	char *end;
-
-	/* Если номер слишком большой для long, strtol вернёт LONG_MAX.
-	   Такой номер тоже пропустим при проверке 1..MAX_T. */
-	*time = strtol(time_text, &end, 10);
-	if (end == time_text)
-		return false;
-	while (isspace((unsigned char)*end))
-		end++;
-	if (*end != '\0')
-		return false;
-
-	errno = 0;
-	*value = strtod(value_text, &end);
-	if (end == value_text || errno == ERANGE || !isfinite(*value))
-		return false;
-	while (isspace((unsigned char)*end))
-		end++;
-	return *end == '\0';
+	int i = 0;
+	while (isspace((unsigned char)text[i]))
+		i++;
+	return text[i] == '\0';
 }

@@ -14,21 +14,22 @@
 
 #define INPUT_SIZE 256
 
+static bool load_file(Telemetry *data);
 static bool read_line(char line[]);
 static double read_number(double min, double max, bool is_integer);
 static void print_results(const Telemetry *data, const Result results[], int k, const char *names[]);
-static void print_statistics(const Result results[], int n, const char *names[]);
+static void print_statistics(const Stats stats[], int n, const char *names[]);
 static void print_value(const char *label, double value);
 
 int main(void)
 {
 	const char *names[COMPONENTS] = { "PWR", "LAT", "QRY" };
-	Telemetry data = { 0 }, loaded;
+	Telemetry data = { 0 };
 	Result results[MAX_T];
-	char filename[INPUT_SIZE];
+	Stats stats[COMPONENTS];
 	int k = DEFAULT_K;
 	double limit = DEFAULT_LIMIT;
-	int choice, status, error_at, incidents;
+	int choice, component, incidents;
 
 	printf("Контроль облачной инфраструктуры. Вариант 27, КТ3.\n");
 
@@ -44,29 +45,8 @@ int main(void)
 
 		switch (choice) {
 		case 1:
-			printf("Имя файла (Enter - data.txt): ");
-			if (!read_line(filename))
+			if (!load_file(&data))
 				return 0;
-
-			status = read_data(filename[0] == '\0' ? "data.txt" : filename, &loaded, &error_at);
-			if (status == READ_OPEN_ERROR) {
-				printf("Не получилось открыть файл.\n");
-			} else if (status == READ_IO_ERROR) {
-				printf("Ошибка чтения файла.\n");
-			} else if (status == READ_BAD_RECORD) {
-				printf("Ошибка в записи %d. Файл не загружен.\n", error_at);
-			} else {
-				printf("Пропущено: неизвестный код %d, номер вне диапазона %d.\n",
-					loaded.unknown, loaded.out_of_range);
-				if (loaded.n > 0) {
-					data = loaded;
-					printf("Загружено записей: %d. Последний отсчёт: %d.\n", data.records, data.n);
-				} else if (loaded.unknown == 0 && loaded.out_of_range == 0) {
-					printf("Файл пуст.\n");
-				} else {
-					printf("Нет подходящих записей PWR, LAT или QRY.\n");
-				}
-			}
 			break;
 
 		case 2:
@@ -86,20 +66,67 @@ int main(void)
 		case 4:
 			if (data.n == 0) {
 				printf("Сначала загрузите файл.\n");
-			} else if (k >= data.n) {
-				printf("При k = %d и %d отсчётах нет пар для расчёта.\n", k, data.n);
-			} else {
-				incidents = process_series(&data, k, limit, results);
-				printf("\nk = %d, L = %g. Первые %d отсчётов без пары.\n", k, limit, k);
-				print_results(&data, results, k, names);
-				printf("Всего инцидентов: %d\n", incidents);
-				print_statistics(results, data.n, names);
+				break;
 			}
+			if (k >= data.n) {
+				printf("При k = %d и %d отсчётах нет пар для расчёта.\n", k, data.n);
+				break;
+			}
+
+			incidents = process_series(&data, k, limit, results);
+			for (component = 0; component < COMPONENTS; component++)
+				stats[component] = calculate_stats(results, data.n, component);
+
+			printf("\nk = %d, L = %g. Первые %d отсчётов без пары.\n", k, limit, k);
+			print_results(&data, results, k, names);
+			printf("Всего инцидентов: %d\n", incidents);
+			print_statistics(stats, data.n, names);
 			break;
 		}
 	}
 
 	return 0;
+}
+
+/* Новый файл сначала читаю отдельно. При ошибке остаются прежние данные. */
+static bool load_file(Telemetry *data)
+{
+	char filename[INPUT_SIZE];
+	const char *name = filename;
+	Telemetry loaded;
+	int status, error_at;
+
+	printf("Имя файла (Enter - data.txt): ");
+	if (!read_line(filename))
+		return false;
+	if (filename[0] == '\0')
+		name = "data.txt";
+
+	status = read_data(name, &loaded, &error_at);
+	if (status == READ_OPEN_ERROR) {
+		printf("Не получилось открыть файл.\n");
+		return true;
+	}
+	if (status == READ_IO_ERROR) {
+		printf("Ошибка чтения файла.\n");
+		return true;
+	}
+	if (status == READ_BAD_RECORD) {
+		printf("Ошибка в записи %d. Файл не загружен.\n", error_at);
+		return true;
+	}
+
+	printf("Пропущено: неизвестный код %d, номер вне диапазона %d.\n",
+		loaded.unknown, loaded.out_of_range);
+	if (loaded.n > 0) {
+		*data = loaded;
+		printf("Загружено записей: %d. Последний отсчёт: %d.\n", data->records, data->n);
+	} else if (loaded.unknown == 0 && loaded.out_of_range == 0) {
+		printf("Файл пуст.\n");
+	} else {
+		printf("Нет подходящих записей PWR, LAT или QRY.\n");
+	}
+	return true;
 }
 
 static bool read_line(char line[])
@@ -150,7 +177,7 @@ static double read_number(double min, double max, bool is_integer)
 static void print_results(const Telemetry *data, const Result results[], int k, const char *names[])
 {
 	int i, component, state;
-	const Incident *inc;
+	Incident incident;
 
 	for (i = k; i < data->n; i++) {
 		printf("\nОтсчёт %d (пара с %d)\n", i + 1, i + 1 - k);
@@ -169,33 +196,34 @@ static void print_results(const Telemetry *data, const Result results[], int k, 
 			}
 		}
 
-		inc = &results[i].incident;
-		if (inc->count > 0)
-			printf("  ИНЦИДЕНТ: time = %d, type = %d, count = %d\n", inc->time, inc->type, inc->count);
+		if (results[i].incident.count > 0) {
+			incident = results[i].incident;
+			printf("  ИНЦИДЕНТ: time = %d, type = %d, count = %d\n", incident.time, incident.type, incident.count);
+		}
 	}
 }
 
-static void print_statistics(const Result results[], int n, const char *names[])
+static void print_statistics(const Stats stats[], int n, const char *names[])
 {
-	Stats stats;
+	Stats current;
 	int component;
 
 	printf("\nСтатистика по Q. Части интервала: 1..%d и %d..%d.\n", n / 2, n / 2 + 1, n);
 	for (component = 0; component < COMPONENTS; component++) {
-		stats = calculate_stats(results, n, component);
-		printf("%s, значений Q: %d\n", names[component], stats.count);
-		if (stats.count == 0)
+		current = stats[component];
+		printf("%s, значений Q: %d\n", names[component], current.count);
+		if (current.count == 0)
 			continue;
 
-		print_value("среднее", stats.mean);
-		print_value("min", stats.min);
-		print_value("max", stats.max);
-		print_value("размах", stats.range);
-		print_value("CV, %", stats.cv);
+		print_value("среднее", current.mean);
+		print_value("min", current.min);
+		print_value("max", current.max);
+		print_value("размах", current.range);
+		print_value("CV, %", current.cv);
 		printf("\n");
-		print_value("среднее в первой части", stats.first_mean);
-		print_value("во второй части", stats.second_mean);
-		print_value("разница (вторая - первая)", stats.difference);
+		print_value("среднее в первой части", current.first_mean);
+		print_value("во второй части", current.second_mean);
+		print_value("разница (вторая - первая)", current.difference);
 		printf("\n");
 	}
 }

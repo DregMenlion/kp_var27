@@ -14,8 +14,8 @@ enum { READ_OK, READ_OPEN_ERROR, READ_BAD_RECORD, READ_IO_ERROR };
 
 typedef struct {
 	double x[COMPONENTS][MAX_T];
-	bool has[COMPONENTS][MAX_T];
-	int n; /* Последний номер отсчёта среди принятых записей. */
+	bool has[COMPONENTS][MAX_T]; /* Была ли запись в файле. Ноль тоже значение. */
+	int n; /* Самый большой номер, который прочитал из файла. */
 	int records;
 	int unknown;
 	int out_of_range;

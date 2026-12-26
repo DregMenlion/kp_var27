@@ -5,41 +5,43 @@
 static double calc_q(double x_now, double x_old);
 static int check_component(double q, double limit);
 static bool is_incident(bool a, bool b, bool c);
-static double calc_mean(const double values[], int n);
+static double calc_mean(const double values[], int start, int end);
 static double calc_min(const double values[], int n);
 static double calc_max(const double values[], int n);
-static double calc_range(const double values[], int n);
-static double calc_cv(const double values[], int n);
+static double calc_range(double min, double max);
+static double calc_cv(const double values[], int n, double mean);
 static void compare_interval_parts(const double values[], int n, int first_count, Stats *stats);
 
-/* Считает Q и состояния для доступных пар, возвращает число инцидентов. */
+/* Сравниваю отсчёт i с i - k. Возвращаю число инцидентов за весь файл. */
 int process_series(const Telemetry *data, int k, double limit, Result results[])
 {
+	int i, component, problem_count, state;
 	int incidents = 0;
-	int i, component;
-	bool pwr, lat, qry;
-	Result *result;
+	bool problems[COMPONENTS];
+	double q;
 
 	for (i = 0; i < data->n; i++) {
-		result = &results[i];
+		problem_count = 0;
 		for (component = 0; component < COMPONENTS; component++) {
-			if (i < k || !data->has[component][i] || !data->has[component][i - k]) {
-				result->q[component] = NAN;
-				result->state[component] = NO_PAIR;
-			} else {
-				result->q[component] = calc_q(data->x[component][i], data->x[component][i - k]);
-				result->state[component] = check_component(result->q[component], limit);
+			q = NAN;
+			state = NO_PAIR;
+			if (i >= k && data->has[component][i] && data->has[component][i - k]) {
+				q = calc_q(data->x[component][i], data->x[component][i - k]);
+				state = check_component(q, limit);
 			}
+
+			results[i].q[component] = q;
+			results[i].state[component] = state;
+			problems[component] = state == TREVOGA || state == OSHIBKA;
+			if (problems[component])
+				problem_count++;
 		}
 
-		pwr = result->state[0] == TREVOGA || result->state[0] == OSHIBKA;
-		lat = result->state[1] == TREVOGA || result->state[1] == OSHIBKA;
-		qry = result->state[2] == TREVOGA || result->state[2] == OSHIBKA;
-		result->incident.count = 0;
-		if (is_incident(pwr, lat, qry)) {
-			result->incident.time = i + 1;
-			result->incident.type = 1;
-			result->incident.count = pwr + lat + qry;
+		results[i].incident.count = 0;
+		if (is_incident(problems[0], problems[1], problems[2])) {
+			results[i].incident.time = i + 1;
+			results[i].incident.type = 1;
+			results[i].incident.count = problem_count;
 			incidents++;
 		}
 	}
@@ -47,7 +49,7 @@ int process_series(const Telemetry *data, int k, double limit, Result results[])
 	return incidents;
 }
 
-/* Копирует только рассчитанные Q одного компонента, сохраняя порядок. */
+/* Беру только те Q, которые удалось посчитать для этого компонента. */
 Stats calculate_stats(const Result results[], int n, int component)
 {
 	double values[MAX_T];
@@ -55,19 +57,20 @@ Stats calculate_stats(const Result results[], int n, int component)
 	Stats stats;
 
 	for (i = 0; i < n; i++) {
-		if (results[i].state[component] == NORMA || results[i].state[component] == TREVOGA) {
-			values[count++] = results[i].q[component];
+		if (isfinite(results[i].q[component])) {
+			values[count] = results[i].q[component];
+			count++;
 			if (i < n / 2)
 				first_count++;
 		}
 	}
 
 	stats.count = count;
-	stats.mean = calc_mean(values, count);
+	stats.mean = calc_mean(values, 0, count);
 	stats.min = calc_min(values, count);
 	stats.max = calc_max(values, count);
-	stats.range = calc_range(values, count);
-	stats.cv = calc_cv(values, count);
+	stats.range = calc_range(stats.min, stats.max);
+	stats.cv = calc_cv(values, count, stats.mean);
 	compare_interval_parts(values, count, first_count, &stats);
 	return stats;
 }
@@ -93,15 +96,15 @@ static bool is_incident(bool a, bool b, bool c)
 	return (a && b) || (a && c) || (b && c);
 }
 
-static double calc_mean(const double values[], int n)
+static double calc_mean(const double values[], int start, int end)
 {
 	double mean = 0.0;
 	int i;
 
-	if (n == 0)
+	if (start == end)
 		return NAN;
-	for (i = 0; i < n; i++)
-		mean += values[i] / n;
+	for (i = start; i < end; i++)
+		mean += values[i] / (end - start);
 	return mean;
 }
 
@@ -133,15 +136,14 @@ static double calc_max(const double values[], int n)
 	return max;
 }
 
-static double calc_range(const double values[], int n)
+static double calc_range(double min, double max)
 {
-	return calc_max(values, n) - calc_min(values, n);
+	return max - min;
 }
 
-/* Коэффициент вариации в процентах. Для среднего 0 не определён. */
-static double calc_cv(const double values[], int n)
+/* При среднем 0 делить нельзя. В выводе на месте CV будет «н/д». */
+static double calc_cv(const double values[], int n, double mean)
 {
-	double mean = calc_mean(values, n);
 	double sum = 0.0;
 	double delta;
 	int i;
@@ -159,7 +161,7 @@ static double calc_cv(const double values[], int n)
 
 static void compare_interval_parts(const double values[], int n, int first_count, Stats *stats)
 {
-	stats->first_mean = calc_mean(values, first_count);
-	stats->second_mean = calc_mean(values + first_count, n - first_count);
+	stats->first_mean = calc_mean(values, 0, first_count);
+	stats->second_mean = calc_mean(values, first_count, n);
 	stats->difference = stats->second_mean - stats->first_mean;
 }
